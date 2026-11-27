@@ -199,4 +199,56 @@ def get_data_65():
             if price is None or price <= 0:
                 t_single = yf.Ticker(code)
                 hist = t_single.history(period="1mo", interval="1d", auto_adjust=False)
-                if hist is not None and not hist.empty
+                if hist is not None and not hist.empty:
+                    s = hist["Close"].dropna()
+                    if not s.empty:
+                        price = _parse_float(s.iloc[-1])
+                        idx = s.index[-1]
+                        p_date = (
+                            idx.tz_convert(TZ_TW).strftime("%Y-%m-%d")
+                            if getattr(idx, "tzinfo", None) is not None
+                            else pd.Timestamp(idx).strftime("%Y-%m-%d")
+                        )
+
+            if price is None or price <= 0:
+                continue
+
+            ticker = yf.Ticker(code)
+            avg_cash, avg_stock = _get_five_year_avg_dividends(ticker)
+            total_yield = ((avg_cash + avg_stock) / price) * 100
+
+            results.append({
+                "股票代號": code_num,
+                "中文名稱": name,
+                "目前股價": round(price, 2),
+                "股價日期": p_date or "最近交易日",
+                "五年平均現金": avg_cash,
+                "五年平均配股": avg_stock,
+                "總殖利率(%)": round(total_yield, 2),
+            })
+            py_time.sleep(0.05)
+        except Exception as e:
+            print(f"[{code}] 處理失敗: {e}")
+            continue
+
+    status_text.empty()
+    return pd.DataFrame(results)
+
+
+df = get_data_65()
+threshold = 5.2
+
+if not df.empty:
+    now_tw_str = datetime.now(TZ_TW).strftime("%Y-%m-%d %H:%M:%S")
+    latest_trade_date = df["股價日期"].max() if "股價日期" in df.columns else "未知"
+
+    with col_info:
+        st.write(f"程式執行時間: {now_tw_str} | 最新股價交易日: {latest_trade_date}")
+
+    df_display = df.copy()
+    df_display.index = range(1, len(df_display) + 1)
+
+    format_dict = {
+        "目前股價": "{:.2f}",
+        "五年平均現金": "{:.2f}",
+        "五年平均配
