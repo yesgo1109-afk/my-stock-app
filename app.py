@@ -1,136 +1,164 @@
-import streamlit as st
-import yfinance as yf
-import pandas as pd
-from datetime import datetime
-import smtplib
+from datetime import datetime, time
 from email.mime.text import MIMEText
 import os
-import time
+import smtplib
+import time as py_time
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+import requests
+import streamlit as st
+import yfinance as yf
+
+TZ_TW = ZoneInfo("Asia/Taipei")
 
 # 1. 配置 15 檔金融股
 FIN_MAP = {
-    '2801.TW': '彰銀', '2812.TW': '台中銀', '2834.TW': '臺企銀',
-    '2880.TW': '華南金', '2881.TW': '富邦金', '2882.TW': '國泰金', '2883.TW': '凱基金',
-    '2884.TW': '玉山金', '2885.TW': '元大金', '2886.TW': '兆豐金', '2887.TW': '台新金',
-    '2890.TW': '永豐金', '2891.TW': '中信金', '2892.TW': '第一金', '5880.TW': '合庫金'
+    "2801.TW": "彰銀",
+    "2812.TW": "台中銀",
+    "2834.TW": "臺企銀",
+    "2880.TW": "華南金",
+    "2881.TW": "富邦金",
+    "2882.TW": "國泰金",
+    "2883.TW": "凱基金",
+    "2884.TW": "玉山金",
+    "2885.TW": "元大金",
+    "2886.TW": "兆豐金",
+    "2887.TW": "台新金",
+    "2890.TW": "永豐金",
+    "2891.TW": "中信金",
+    "2892.TW": "第一金",
+    "5880.TW": "合庫金",
 }
 
 # 網頁基礎設定
 try:
     st.set_page_config(page_title="金融股殖利率監控", layout="wide")
-except:
+except Exception:
     pass
 
 st.title("🏦 金融股五年平均「息+利」總殖利率監控")
+
+
+def _roc_to_iso_date(roc_str: str) -> str | None:
+    """將民國日期（如 115/11/26 或 1151126）轉為 YYYY-MM-DD"""
+    cleaned = str(roc_str).strip().replace("/", "").replace("-", "")
+    if len(cleaned) == 7 and cleaned.isdigit():
+        year = int(cleaned[:3]) + 1911
+        return f"{year:04d}-{cleaned[3:5]}-{cleaned[5:7]}"
+    return None
+
+
+def _parse_float(val) -> float | None:
+    """安全轉浮點數，遇到 -- / X / 空值回傳 None"""
+    if val is None:
+        return None
+    s = str(val).replace(",", "").strip()
+    if s in ("", "--", "X", "None", "nan", "NaN"):
+        return None
+    try:
+        num = float(s)
+        return num if num > 0 else None
+    except ValueError:
+        return None
+
+
+def _get_twse_latest_map(codes: list[str]) -> dict[str, tuple[float, str]]:
+    """從證交所取得最新上市收盤價與交易日 -> {code: (price, 'YYYY-MM-DD')}"""
+    out: dict[str, tuple[float, str]] = {}
+    url = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
+    try:
+        resp = requests.get(url, timeout=15)
+        resp.raise_for_status()
+        rows = resp.json()
+        by_code = {
+            str(r.get("Code", "")).strip(): r
+            for r in rows
+            if str(r.get("Code", "")).strip() in codes
+        }
+
+        now_tw = datetime.now(TZ_TW)
+        ym = now_tw.strftime("%Y%m01")
+
+        for code in codes:
+            row = by_code.get(code)
+            price = _parse_float(row.get("ClosingPrice")) if row else None
+            p_date = _roc_to_iso_date(row.get("Date", "")) if row else None
+
+            # 若當日尚未收盤或 API 未附 Date，改抓單檔當月日成交明細取得最近交易日收盤價
+            if price is None or not p_date:
+                detail_url = (
+                    f"https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY"
+                    f"?date={ym}&stockNo={code}&response=json"
+                )
+                d_resp = requests.get(detail_url, timeout=10)
+                d_resp.raise_for_status()
+                d_rows = d_resp.json().get("data") or []
+                for item in reversed(d_rows):
+                    if len(item) > 6:
+                        d_iso = _roc_to_iso_date(item[0])
+                        d_price = _parse_float(item[6])
+                        if d_iso and d_price is not None:
+                            p_date = d_iso
+                            price = d_price
+                            break
+
+            if price is not None and p_date:
+                out[code] = (round(price, 2), p_date)
+    except Exception as e:
+        print(f"[TWSE] 抓價例外：{e}")
+    return out
+
+
+def _get_yf_latest_price_and_date(yf_code: str, ticker: yf.Ticker) -> tuple[float | None, str | None]:
+    """備援：用 yfinance 日線（1mo / 1d）取最近有效交易日收盤價與日期"""
+    try:
+        hist = ticker.history(period="1mo", interval="1d", auto_adjust=False)
+        if hist is None or hist.empty or "Close" not in hist.columns:
+            return None, None
+        close_s = hist["Close"].dropna()
+        if close_s.empty:
+            return None, None
+        price = _parse_float(close_s.iloc[-1])
+        idx = close_s.index[-1]
+        if getattr(idx, "tzinfo", None) is not None:
+            p_date = idx.tz_convert(TZ_TW).strftime("%Y-%m-%d")
+        else:
+            p_date = pd.Timestamp(idx).strftime("%Y-%m-%d")
+        if price is not None:
+            return round(price, 2), p_date
+    except Exception as e:
+        print(f"[yfinance] {yf_code} 抓價例外：{e}")
+    return None, None
+
+
+def _get_five_year_avg_dividends(ticker: yf.Ticker) -> tuple[float, float]:
+    """計算近 5 年平均現金股利與股票股利（元/股）"""
+    avg_cash = 0.0
+    avg_stock = 0.0
+    actions = ticker.actions
+    if actions is not None and not actions.empty:
+        if "Dividends" in actions.columns:
+            div_s = actions[actions["Dividends"] > 0]["Dividends"]
+            if not div_s.empty:
+                avg_cash = float(div_s.tail(5).mean())
+        if "Stock Splits" in actions.columns:
+            split_s = actions[actions["Stock Splits"] > 0]["Stock Splits"]
+            if not split_s.empty:
+                # 若 split 欄為配股倍數（如 1.05 代表配 0.5 元股票股利），轉為每股配股元數
+                stock_per_share = (split_s.tail(5) - 1.0) * 10.0
+                stock_per_share = stock_per_share[stock_per_share > 0]
+                if not stock_per_share.empty:
+                    avg_stock = float(stock_per_share.mean())
+    return round(avg_cash, 2), round(avg_stock, 2)
+
 
 # 設定快取：1 小時
 @st.cache_data(ttl=3600)
 def get_data_65():
     results = []
     status_text = st.empty()
-    
-    for i, (code, name) in enumerate(FIN_MAP.items()):
-        try:
-            status_text.text(f"⏳ 正在同步第 {i+1}/15 檔：{name} ({code})...")
-            ticker = yf.Ticker(code)
-            price = ticker.fast_info['last_price']
-            actions = ticker.actions
-            
-            if not actions.empty:
-                div_series = actions[actions['Dividends'] > 0]['Dividends']
-                avg_cash = div_series.tail(5).mean() if not div_series.empty else 0
-                split_series = actions[actions['Stock Splits'] > 0]['Stock Splits']
-                avg_stock = (split_series.tail(5).mean() - 1) * 10 if not split_series.empty else 0
-                total_yield = ((avg_cash + avg_stock) / price) * 100
-                
-                results.append({
-                    "股票代號": code.replace('.TW', ''),
-                    "中文名稱": name,
-                    "目前股價": round(price, 2),
-                    "五年平均現金": round(avg_cash, 2),
-                    "五年平均配股": round(avg_stock, 2),
-                    "總殖利率(%)": round(total_yield, 2)
-                })
-            time.sleep(0.3)
-        except Exception:
-            continue
-            
-    status_text.empty()
-    return pd.DataFrame(results)
 
-# 執行數據抓取
-df = get_data_65()
-
-# 設定門檻
-threshold = 5.2
-
-# --- 1. 網頁顯示邏輯 ---
-if not df.empty:
-    st.write(f"✅ 數據更新時間：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-
-    # 排序從 1 開始
-    df_display = df.copy()
-    df_display.index = range(1, len(df_display) + 1)
-
-    # 數值格式化：小數點後兩位
-    format_dict = {
-        "目前股價": "{:.2f}",
-        "五年平均現金": "{:.2f}",
-        "五年平均配股": "{:.2f}",
-        "總殖利率(%)": "{:.2f}",
-    }
-
-    # 欄位寬度設定
-    column_config = {
-        "股票代號":    st.column_config.TextColumn("股票代號",    width=80),
-        "中文名稱":    st.column_config.TextColumn("中文名稱",    width=80),
-        "目前股價":    st.column_config.NumberColumn("目前股價",   width=90,  format="%.2f"),
-        "五年平均現金": st.column_config.NumberColumn("五年平均現金", width=110, format="%.2f"),
-        "五年平均配股": st.column_config.NumberColumn("五年平均配股", width=110, format="%.2f"),
-        "總殖利率(%)": st.column_config.NumberColumn("總殖利率(%)", width=100, format="%.2f"),
-    }
-
-    st.dataframe(
-        df_display.style.map(
-            lambda x: 'background-color: #FFCCCC' if isinstance(x, float) and x >= threshold else '',
-            subset=['總殖利率(%)']
-        ).format(format_dict),
-        column_config=column_config,
-        use_container_width=False,  # 關閉自動撐滿，讓欄寬生效
-    )
-
-    target_stocks = df[df['總殖利率(%)'] >= threshold]
-    if not target_stocks.empty:
-        st.success(f"🔥 發現 {len(target_stocks)} 檔標的總殖利率超過 {threshold}%！")
-
-else:
-    st.error("暫時抓不到數據，請稍後再試。")
-
-# --- 2. GitHub Actions 自動發信邏輯 ---
-if os.getenv("GITHUB_ACTIONS") == "true":
-    print("--- 偵測到環境為 GitHub Actions，準備執行發信檢查 ---")
-    if not df.empty:
-        targets = df[df['總殖利率(%)'] >= threshold]
-        if not targets.empty:
-            user = os.getenv("MAIL_USER")
-            password = os.getenv("MAIL_PASSWORD")
-            to = os.getenv("MAIL_TO")
-            
-            if user and password:
-                try:
-                    content = f"📢 金融股達標通知：\n\n{targets.to_string()}\n\n計算公式：(5年平均現金+5年平均配股)/目前股價"
-                    msg = MIMEText(content)
-                    msg['Subject'] = f'【殖利率監控】{len(targets)} 檔金融股已達標！'
-                    msg['From'] = user
-                    msg['To'] = to
-                    
-                    with smtplib.SMTP_SSL('smtp.gmail.com', 465) as server:
-                        server.login(user, password)
-                        server.send_message(msg)
-                    print("✅ 郵件發送成功！")
-                except Exception as e:
-                    print(f"❌ 郵件發送失敗: {e}")
-            else:
-                print("❌ 錯誤：未設定 MAIL_USER 或 MAIL_PASSWORD")
-        else:
-            print("ℹ️ 目前沒有股票達標，不發送信件。")
+    now_tw = datetime.now(TZ_TW)
+    today_str = now_tw.strftime("%Y-%m-%d")
+    market_closed
