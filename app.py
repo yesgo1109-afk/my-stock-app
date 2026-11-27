@@ -13,33 +13,33 @@ import yfinance as yf
 TZ_TW = ZoneInfo("Asia/Taipei")
 
 FIN_MAP = {
-    "2801.TW": "彰銀",
-    "2812.TW": "台中銀",
-    "2834.TW": "臺企銀",
-    "2880.TW": "華南金",
-    "2881.TW": "富邦金",
-    "2882.TW": "國泰金",
-    "2883.TW": "凱基金",
-    "2884.TW": "玉山金",
-    "2885.TW": "元大金",
-    "2886.TW": "兆豐金",
-    "2887.TW": "台新金",
-    "2890.TW": "永豐金",
-    "2891.TW": "中信金",
-    "2892.TW": "第一金",
-    "5880.TW": "合庫金",
+    "2801.TW": "Chang Hwa Bank",
+    "2812.TW": "Taichung Bank",
+    "2834.TW": "Taiwan Business Bank",
+    "2880.TW": "Hua Nan FHC",
+    "2881.TW": "Fubon FHC",
+    "2882.TW": "Cathay FHC",
+    "2883.TW": "KGI FHC",
+    "2884.TW": "E.SUN FHC",
+    "2885.TW": "Yuanta FHC",
+    "2886.TW": "Mega FHC",
+    "2887.TW": "Taishin FHC",
+    "2890.TW": "SinoPac FHC",
+    "2891.TW": "CTBC FHC",
+    "2892.TW": "First FHC",
+    "5880.TW": "Taiwan Cooperative FHC",
 }
 
 try:
-    st.set_page_config(page_title="金融股殖利率監控", layout="wide")
+    st.set_page_config(page_title="Financial Yield Monitor", layout="wide")
 except Exception:
     pass
 
-st.title("金融股五年平均「息+利」總殖利率監控")
+st.title("5-Year Avg Dividend Yield Monitor (TW Financial Stocks)")
 
 col_btn, col_info = st.columns([1, 4])
 with col_btn:
-    if st.button("立即重新抓價"):
+    if st.button("Refresh Now"):
         st.cache_data.clear()
         st.rerun()
 
@@ -84,7 +84,7 @@ def _get_twse_all_map(codes):
             if price is not None and p_date:
                 out[code] = (round(price, 2), p_date)
     except Exception as e:
-        print(f"[TWSE ALL] 略過: {e}")
+        print(f"[TWSE ALL] skip: {e}")
     return out
 
 
@@ -133,7 +133,7 @@ def _get_yf_batch_history(yf_codes):
             except Exception:
                 continue
     except Exception as e:
-        print(f"[yfinance batch] 略過: {e}")
+        print(f"[yfinance batch] skip: {e}")
     return out
 
 
@@ -171,7 +171,7 @@ def get_data_65():
     yf_codes = list(FIN_MAP.keys())
     codes_no_tw = [k.replace(".TW", "") for k in yf_codes]
 
-    status_text.text("正在批次抓取最新交易日股價...")
+    status_text.text("Fetching latest trading day prices...")
     twse_map = _get_twse_all_map(codes_no_tw)
     yf_map = _get_yf_batch_history(yf_codes)
 
@@ -179,7 +179,7 @@ def get_data_65():
     for i, (code, name) in enumerate(FIN_MAP.items()):
         code_num = code.replace(".TW", "")
         try:
-            status_text.text(f"正在整理第 {i+1}/{total_count} 檔: {name} ({code})")
+            status_text.text(f"Processing {i+1}/{total_count}: {code_num}")
 
             twse_price, twse_date = twse_map.get(code_num, (None, None))
             yf_price, yf_date = yf_map.get(code, (None, None))
@@ -218,17 +218,17 @@ def get_data_65():
             total_yield = ((avg_cash + avg_stock) / price) * 100
 
             results.append({
-                "股票代號": code_num,
-                "中文名稱": name,
-                "目前股價": round(price, 2),
-                "股價日期": p_date or "最近交易日",
-                "五年平均現金": avg_cash,
-                "五年平均配股": avg_stock,
-                "總殖利率(%)": round(total_yield, 2),
+                "Code": code_num,
+                "Name": name,
+                "Price": round(price, 2),
+                "Trade Date": p_date or "Latest",
+                "Avg Cash": avg_cash,
+                "Avg Stock": avg_stock,
+                "Total Yield (%)": round(total_yield, 2),
             })
             py_time.sleep(0.05)
         except Exception as e:
-            print(f"[{code}] 處理失敗: {e}")
+            print(f"[{code}] error: {e}")
             continue
 
     status_text.empty()
@@ -240,15 +240,7 @@ threshold = 5.2
 
 if not df.empty:
     now_tw_str = datetime.now(TZ_TW).strftime("%Y-%m-%d %H:%M:%S")
-    latest_trade_date = df["股價日期"].max() if "股價日期" in df.columns else "未知"
+    latest_trade_date = df["Trade Date"].max() if "Trade Date" in df.columns else "N/A"
 
     with col_info:
-        st.write(f"程式執行時間: {now_tw_str} | 最新股價交易日: {latest_trade_date}")
-
-    df_display = df.copy()
-    df_display.index = range(1, len(df_display) + 1)
-
-    format_dict = {
-        "目前股價": "{:.2f}",
-        "五年平均現金": "{:.2f}",
-        "五年平均配
+        st.write(f"Run Time (
