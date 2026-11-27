@@ -1,7 +1,4 @@
 from datetime import datetime, time
-from email.mime.text import MIMEText
-import os
-import smtplib
 import time as py_time
 from zoneinfo import ZoneInfo
 
@@ -114,11 +111,10 @@ def _get_yf_batch_history(yf_codes):
                     continue
                 p = _parse_float(cs.iloc[-1])
                 idx = cs.index[-1]
-                d = (
-                    idx.tz_convert(TZ_TW).strftime("%Y-%m-%d")
-                    if getattr(idx, "tzinfo", None) is not None
-                    else pd.Timestamp(idx).strftime("%Y-%m-%d")
-                )
+                if getattr(idx, "tzinfo", None) is not None:
+                    d = idx.tz_convert(TZ_TW).strftime("%Y-%m-%d")
+                else:
+                    d = pd.Timestamp(idx).strftime("%Y-%m-%d")
                 if p is not None:
                     out[yc] = (round(p, 2), d)
             except Exception:
@@ -148,7 +144,9 @@ def _get_five_year_avg_dividends(ticker):
     except Exception:
         pass
     return round(avg_cash, 2), round(avg_stock, 2)
-    @st.cache_data(ttl=3600, show_spinner=False)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
 def get_data_65():
     results = []
     status_text = st.empty()
@@ -193,11 +191,10 @@ def get_data_65():
                     if not s.empty:
                         price = _parse_float(s.iloc[-1])
                         idx = s.index[-1]
-                        p_date = (
-                            idx.tz_convert(TZ_TW).strftime("%Y-%m-%d")
-                            if getattr(idx, "tzinfo", None) is not None
-                            else pd.Timestamp(idx).strftime("%Y-%m-%d")
-                        )
+                        if getattr(idx, "tzinfo", None) is not None:
+                            p_date = idx.tz_convert(TZ_TW).strftime("%Y-%m-%d")
+                        else:
+                            p_date = pd.Timestamp(idx).strftime("%Y-%m-%d")
 
             if price is None or price <= 0:
                 continue
@@ -222,7 +219,9 @@ def get_data_65():
 
     status_text.empty()
     return pd.DataFrame(results)
-    df = get_data_65()
+
+
+df = get_data_65()
 threshold = 5.2
 
 if not df.empty:
@@ -266,24 +265,3 @@ if not df.empty:
         st.success(f"Found {len(targets)} stocks >= {threshold}%")
 else:
     st.error("No data available. Click Refresh Now.")
-
-if os.getenv("GITHUB_ACTIONS") == "true":
-    if not df.empty:
-        targets = df[df["Total Yield (%)"] >= threshold]
-        if not targets.empty:
-            user = os.getenv("MAIL_USER")
-            password = os.getenv("MAIL_PASSWORD")
-            to = os.getenv("MAIL_TO")
-            if user and password:
-                try:
-                    body = f"Yield Alert:\n\n{targets.to_string()}"
-                    msg = MIMEText(body)
-                    msg["Subject"] = f"Yield Alert: {len(targets)} stocks"
-                    msg["From"] = user
-                    msg["To"] = to
-                    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as srv:
-                        srv.login(user, password)
-                        srv.send_message(msg)
-                    print("Email sent.")
-                except Exception as e:
-                    print(f"Email error: {e}")
